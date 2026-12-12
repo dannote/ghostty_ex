@@ -12,6 +12,11 @@
 - Build against libghostty-vt 1.1.0 (`vt-1.1.0`). Use Zig 0.17.0 to build the library and the NIFs.
 - Document `:max_scrollback` as a byte limit.
 
+### Fixed
+
+- Distinguish PTY launch failures from child exits and report the child’s exit code or signal.
+- On OTP 26 and later, a failed `Ghostty.PTY.start_link/1` no longer exits a linked caller that does not trap exits.
+
 ## 0.5.0 (2026-07-29)
 
 ### Added

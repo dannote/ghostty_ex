@@ -2,7 +2,6 @@ defmodule Ghostty.PTYTest do
   use ExUnit.Case, async: false
 
   @pty_event_timeout_ms 3_000
-  @waiting_child [cmd: "/bin/sh", args: ["-c", "printf '[ready]'; read -r line"]]
 
   describe "start_link/1" do
     test "captures command output" do
@@ -43,19 +42,6 @@ defmodule Ghostty.PTYTest do
         )
 
       wait_until_output("[hello world]")
-      assert_close(pty)
-    end
-
-    test "resize does not crash" do
-      {:ok, pty} = Ghostty.PTY.start_link(@waiting_child)
-      wait_until_output("[ready]")
-      assert :ok = Ghostty.PTY.resize(pty, 120, 40)
-      assert_close(pty)
-    end
-
-    test "accepts configurable reader start timeout" do
-      {:ok, pty} = Ghostty.PTY.start_link(@waiting_child ++ [reader_start_timeout: @pty_event_timeout_ms])
-      wait_until_output("[ready]")
       assert_close(pty)
     end
 
@@ -113,22 +99,91 @@ defmodule Ghostty.PTYTest do
     end
 
     @tag :tmp_dir
-    test "rejects a cwd that is not a directory", %{tmp_dir: dir} do
-      Process.flag(:trap_exit, true)
-
+    test "reports a cwd the child cannot enter", %{tmp_dir: dir} do
       assert {:error, {:pty_open_failed, message}} =
                Ghostty.PTY.start_link(cmd: "/bin/sh", cwd: Path.join(dir, "missing"))
 
-      assert message =~ "cwd"
+      assert message =~ "chdir_failed"
+    end
+
+    test "fails when the child does not launch within reader_start_timeout" do
+      assert {:error, {:pty_open_failed, message}} =
+               Ghostty.PTY.start_link(cmd: "/bin/sh", reader_start_timeout: 0)
+
+      assert message =~ "pty_start_timeout"
     end
 
     test "rejects invalid reader start timeout" do
-      Process.flag(:trap_exit, true)
-
       assert {:error, {:pty_open_failed, message}} =
                Ghostty.PTY.start_link(cmd: "/bin/sh", reader_start_timeout: -1)
 
       assert message =~ "reader_start_timeout"
+    end
+  end
+
+  describe "child lifecycle" do
+    test "reports an immediate nonzero exit after a successful launch" do
+      {:ok, pty} = Ghostty.PTY.start_link(cmd: "/bin/sh", args: ["-c", "printf done; exit 42"])
+
+      pid = Ghostty.PTY.os_pid(pty)
+      assert_receive {:data, "done"}, @pty_event_timeout_ms
+      assert_receive {:exit, 42}, @pty_event_timeout_ms
+      assert Ghostty.PTY.os_pid(pty) == pid
+      assert_close(pty)
+    end
+
+    test "reports signal termination as a nonzero exit" do
+      {:ok, pty} = Ghostty.PTY.start_link(cmd: "/bin/sh", args: ["-c", "kill -TERM $$"])
+
+      assert_receive {:exit, 143}, @pty_event_timeout_ms
+      assert_close(pty)
+    end
+
+    @tag :tmp_dir
+    test "reports a failed exec from start_link", %{tmp_dir: dir} do
+      assert {:error, {:pty_open_failed, message}} =
+               Ghostty.PTY.start_link(cmd: Path.join(dir, "missing"))
+
+      assert message =~ "exec_failed"
+      refute_received {:exit, _}
+    end
+
+    test "reports an exit with unknown status when the monitor disappears" do
+      {:ok, pty} =
+        Ghostty.PTY.start_link(
+          cmd: "/bin/sh",
+          args: [
+            "-c",
+            ~S(read -r line && test "$PPID" -gt 1 && test "$PPID" != "$1" && kill -KILL "$PPID"),
+            "sh",
+            System.pid()
+          ]
+        )
+
+      assert :ok = Ghostty.PTY.write(pty, "\r")
+      assert_receive {:exit, :unknown}, @pty_event_timeout_ms
+      assert_close(pty)
+    end
+
+    test "rejects NUL bytes in commands and arguments" do
+      for opts <- [[cmd: "/bin/sh" <> <<0>>], [cmd: "/bin/sh", args: [<<97, 0, 98>>]]] do
+        assert {:error, {:pty_open_failed, message}} = Ghostty.PTY.start_link(opts)
+        assert message =~ "NUL"
+      end
+    end
+
+    test "resize notifies the foreground process group" do
+      {:ok, pty} =
+        Ghostty.PTY.start_link(
+          cmd: "/bin/sh",
+          args: ["-c", ~S(trap 'printf "[resized]"' WINCH; printf '[ready]'; read -r line)]
+        )
+
+      wait_until_output("[ready]")
+      assert :ok = Ghostty.PTY.resize(pty, 120, 40)
+      assert :ok = Ghostty.PTY.write(pty, "\r")
+      wait_until_output("[resized]")
+      assert_close(pty)
     end
   end
 

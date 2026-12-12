@@ -2,12 +2,10 @@ defmodule Ghostty.PTY do
   @moduledoc """
   Pseudo-terminal for running interactive programs.
 
-  Uses `forkpty()` to create a real PTY — programs like `vim`, `top`,
-  and `htop` work correctly. The child process gets a proper TTY with
-  the requested dimensions.
+  The child process gets a controlling terminal with the requested dimensions.
 
   Output is sent as `{:data, binary}` messages to the calling process.
-  Exit is reported as `{:exit, status}` when the child exits naturally.
+  Exit is reported as `{:exit, status}` (see `start_link/1`).
   Calling `close/1` may suppress the exit message if the child is
   terminated before the reader thread observes the exit.
 
@@ -47,7 +45,14 @@ defmodule Ghostty.PTY do
   @doc """
   Starts a PTY process linked to the caller.
 
-  Output and exit messages are sent to the calling process.
+  The calling process receives `{:data, binary}` and `{:exit, status}`
+  messages. Signal exits use `128 + signal_number`. An unavailable exit
+  status is reported as `{:exit, :unknown}`.
+
+  If the launch fails, `start_link/1` returns
+  `{:error, {:pty_open_failed, message}}`. On OTP 26 and later the caller
+  keeps running. On OTP 25 the failure also exits a linked caller that does
+  not trap exits.
 
   ## Options
 
@@ -60,7 +65,7 @@ defmodule Ghostty.PTY do
       on the child's `PATH`.
     * `:cols` — terminal width in columns (default: `80`)
     * `:rows` — terminal height in rows (default: `24`)
-    * `:reader_start_timeout` — how long to wait for the PTY reader thread to start (default: `1_000`)
+    * `:reader_start_timeout` — how long to wait, in milliseconds, for the child to launch (default: `1_000`)
     * `:name` — GenServer name registration
 
   """
@@ -89,19 +94,22 @@ defmodule Ghostty.PTY do
     GenServer.call(pty, {:write, IO.iodata_to_binary(data)})
   end
 
-  @doc "Resizes the PTY and sends SIGWINCH to the child."
+  @doc "Resizes the PTY. The OS notifies the foreground process group with SIGWINCH."
   @spec resize(GenServer.server(), pos_integer(), pos_integer()) :: :ok
   def resize(pty, cols, rows)
       when is_integer(cols) and cols > 0 and is_integer(rows) and rows > 0 do
     GenServer.call(pty, {:resize, cols, rows})
   end
 
-  @doc "Returns the OS process id of the child."
+  @doc "Returns the OS PID assigned at launch. The child may already have exited."
   @spec os_pid(GenServer.server()) :: pos_integer()
   def os_pid(pty), do: GenServer.call(pty, :os_pid)
 
   @doc """
-  Closes the PTY and terminates the child process.
+  Closes the PTY and asks the monitor to terminate the child.
+
+  The monitor sends SIGHUP, then SIGKILL if the child survives the grace period.
+  If the monitor has exited unexpectedly, the child may survive.
 
   Raises if the server does not exist.
   """
@@ -123,15 +131,21 @@ defmodule Ghostty.PTY do
     validate_size!(cols, rows)
     validate_timeout!(reader_start_timeout, :reader_start_timeout)
 
+    validate_command!(cmd, args)
     cwd = working_directory(Keyword.get(opts, :cwd))
     paths = executable_paths(cmd, env)
     env = Enum.map(env, fn {name, value} -> name <> "=" <> value end)
-    ref = Nif.nif_pty_open(paths, [cmd | args], cols, rows, self(), cwd, env)
-    wait_until_reader_ready(reader_start_timeout)
+    timeout_ms = if reader_start_timeout == :infinity, do: nil, else: reader_start_timeout
+    ref = Nif.nif_pty_open(paths, [cmd | args], cols, rows, self(), cwd, env, timeout_ms)
     {:ok, %__MODULE__{ref: ref, owner: owner}}
   rescue
-    e in [ErlangError, ArgumentError] ->
-      {:stop, {:pty_open_failed, Exception.message(e)}}
+    e in [ErlangError, ArgumentError] -> init_failed({:pty_open_failed, Exception.message(e)})
+  end
+
+  # On OTP 26 and later, {:error, reason} exits the server normally, so a linked
+  # caller that does not trap exits keeps running. OTP 25 only accepts {:stop, reason}.
+  defp init_failed(reason) do
+    if String.to_integer(System.otp_release()) >= 26, do: {:error, reason}, else: {:stop, reason}
   end
 
   @impl true
@@ -162,6 +176,14 @@ defmodule Ghostty.PTY do
     send(state.owner, {:exit, status})
     {:noreply, state}
   end
+
+  defp validate_command!(cmd, args) do
+    unless is_list(args) and Enum.all?([cmd | args], &c_string?/1) do
+      raise ArgumentError, "expected cmd and args to be binaries without NUL"
+    end
+  end
+
+  defp c_string?(value), do: is_binary(value) and :binary.match(value, <<0>>) == :nomatch
 
   defp child_env(overrides) when is_list(overrides) do
     Enum.reduce(overrides, System.get_env(), &apply_env_entry/2)
@@ -200,18 +222,10 @@ defmodule Ghostty.PTY do
   defp working_directory(nil), do: nil
 
   defp working_directory(cwd) do
-    if is_binary(cwd) and File.dir?(cwd) do
-      Path.absname(cwd)
+    if c_string?(cwd) do
+      cwd
     else
-      raise ArgumentError, "expected cwd to be a directory, got: #{inspect(cwd)}"
-    end
-  end
-
-  defp wait_until_reader_ready(timeout) do
-    receive do
-      {:pty_ready} -> :ok
-    after
-      timeout -> raise "PTY reader did not start"
+      raise ArgumentError, "expected cwd to be a binary without NUL, got: #{inspect(cwd)}"
     end
   end
 
@@ -226,9 +240,10 @@ defmodule Ghostty.PTY do
 
   defp validate_timeout!(:infinity, _name), do: :ok
 
-  defp validate_timeout!(timeout, _name) when is_integer(timeout) and timeout >= 0, do: :ok
+  defp validate_timeout!(timeout, _name) when is_integer(timeout) and timeout in 0..4_294_967_295, do: :ok
 
   defp validate_timeout!(timeout, name) do
-    raise ArgumentError, "expected #{name} to be a non-negative integer or :infinity, got: #{inspect(timeout)}"
+    raise ArgumentError,
+          "expected #{name} to be a non-negative timeout up to 4_294_967_295 ms or :infinity, got: #{inspect(timeout)}"
   end
 end
