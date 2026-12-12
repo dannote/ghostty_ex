@@ -27,6 +27,15 @@ defmodule Ghostty.Terminal do
     * `{:pty_write, binary}` — query responses to write back to the PTY
     * `:bell` — BEL character
     * `:title_changed` — title change via OSC 2
+    * `{:program_status, report}` — a program status report (OSC 7501),
+      only with `program_status: true`. The `report` map contains `:state`
+      (`:idle`, `:working`, `:done`, `:blocked`, `:error`, or `:clear`),
+      `:kind` (`:permission`, `:question`, `:auth`, or `nil`),
+      `:progress` (`0..100`, or `nil`), and `:id`, `:app`, `:title` and
+      `:message`, strings that are empty when the program didn't send them.
+      The receiver manages status records. On `:clear`, remove the record
+      for `:id` and its descendants. An empty ID clears all records. See
+      the [protocol](https://www.superlogical.com/rex/docs/build/program-status).
 
   ## Snapshot formats
 
@@ -101,6 +110,7 @@ defmodule Ghostty.Terminal do
           | {:background, rgb()}
           | {:cursor_color, rgb()}
           | {:palette, palette()}
+          | {:program_status, boolean()}
           | {:name, GenServer.name()}
 
   @unsupported_private_modes ["\e[?1034h", "\e[?1034l"]
@@ -126,6 +136,9 @@ defmodule Ghostty.Terminal do
     * `:palette` - palette colors as a list starting at index 0, or a map of
       palette indices (`0..255`) to RGB tuples; unspecified entries retain
       libghostty-vt's built-in defaults
+    * `:program_status` - send `{:program_status, report}` messages for OSC
+      7501 reports, and answer programs that ask whether the terminal
+      supports them (default: `false`)
     * `:name` - GenServer name registration
 
   """
@@ -382,7 +395,7 @@ defmodule Ghostty.Terminal do
 
     ref = Nif.nif_new(cols, rows, max_scrollback)
     configure_theme(ref, theme)
-    Nif.nif_set_effect_pid(ref, Keyword.fetch!(opts, :owner))
+    Nif.nif_set_effect_pid(ref, Keyword.fetch!(opts, :owner), opts[:program_status] == true)
 
     {:ok,
      %__MODULE__{

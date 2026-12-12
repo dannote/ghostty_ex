@@ -244,6 +244,43 @@ fn on_title_changed(terminal: g.GhosttyTerminal, userdata: ?*anyopaque) callconv
     beam.free_env(env);
 }
 
+fn on_program_status(_: g.GhosttyTerminal, userdata: ?*anyopaque, report: *const g.GhosttyTerminalProgramStatus) callconv(.c) void {
+    const State = enum(g.GhosttyProgramStatusState) {
+        idle = g.GHOSTTY_PROGRAM_STATUS_STATE_IDLE,
+        working = g.GHOSTTY_PROGRAM_STATUS_STATE_WORKING,
+        done = g.GHOSTTY_PROGRAM_STATUS_STATE_DONE,
+        blocked = g.GHOSTTY_PROGRAM_STATUS_STATE_BLOCKED,
+        @"error" = g.GHOSTTY_PROGRAM_STATUS_STATE_ERROR,
+        clear = g.GHOSTTY_PROGRAM_STATUS_STATE_CLEAR,
+    };
+    const Kind = enum(g.GhosttyProgramStatusKind) {
+        permission = g.GHOSTTY_PROGRAM_STATUS_KIND_PERMISSION,
+        question = g.GHOSTTY_PROGRAM_STATUS_KIND_QUESTION,
+        auth = g.GHOSTTY_PROGRAM_STATUS_KIND_AUTH,
+    };
+
+    const td: *TerminalData = @ptrCast(@alignCast(userdata orelse return));
+    const pid = td.owner_pid orelse return;
+    const progress: ?i8 = if (report.progress < 0) null else report.progress;
+    const fields = .{
+        .state = std.enums.fromInt(State, report.state) orelse return,
+        .kind = std.enums.fromInt(Kind, report.kind),
+        .progress = progress,
+        .id = ghostty_string(report.id),
+        .app = ghostty_string(report.app),
+        .title = ghostty_string(report.title),
+        .message = ghostty_string(report.message),
+    };
+
+    // libghostty-vt invokes this callback synchronously while processing input.
+    beam.send(pid, .{ .program_status, fields }, .{}) catch {};
+}
+
+fn ghostty_string(s: g.GhosttyString) []const u8 {
+    if (s.len == 0) return "";
+    return s.ptr[0..s.len];
+}
+
 pub fn nif_new(cols: u16, rows: u16, max_scrollback: u32) !TerminalResource {
     var terminal: g.GhosttyTerminal = undefined;
     if (g.ghostty_terminal_new(null, &terminal, cols, rows) != g.GHOSTTY_SUCCESS)
@@ -300,7 +337,7 @@ pub fn nif_theme(res: TerminalResource) !beam.term {
     }, .{});
 }
 
-pub fn nif_set_effect_pid(res: TerminalResource, pid: beam.pid) void {
+pub fn nif_set_effect_pid(res: TerminalResource, pid: beam.pid, program_status: bool) void {
     var data = res.unpack();
     data.owner_pid = pid;
     res.update(data);
@@ -312,6 +349,9 @@ pub fn nif_set_effect_pid(res: TerminalResource, pid: beam.pid) void {
     _ = g.ghostty_terminal_set(t, g.GHOSTTY_TERMINAL_OPT_WRITE_PTY, @ptrCast(&on_write_pty));
     _ = g.ghostty_terminal_set(t, g.GHOSTTY_TERMINAL_OPT_BELL, @ptrCast(&on_bell));
     _ = g.ghostty_terminal_set(t, g.GHOSTTY_TERMINAL_OPT_TITLE_CHANGED, @ptrCast(&on_title_changed));
+    // Registering the callback also enables libghostty-vt's support query reply.
+    if (program_status)
+        _ = g.ghostty_terminal_set(t, g.GHOSTTY_TERMINAL_OPT_PROGRAM_STATUS, @ptrCast(&on_program_status));
 }
 
 pub fn nif_vt_write(res: TerminalResource, data: []const u8) void {

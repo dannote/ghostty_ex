@@ -32,7 +32,7 @@ defmodule Ghostty.Terminal.Nif do
       nif_snapshot: [arity: 2, concurrency: :dirty_cpu],
       nif_scroll: 2,
       nif_get_cursor: 1,
-      nif_set_effect_pid: 2,
+      nif_set_effect_pid: 3,
       nif_encode_key: 6,
       nif_encode_mouse: 6,
       nif_encode_focus: 1,
