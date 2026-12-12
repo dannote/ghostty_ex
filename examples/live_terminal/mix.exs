@@ -26,6 +26,8 @@ defmodule LiveTerminal.MixProject do
   defp deps do
     [
       {:ghostty, path: "../.."},
+      # Builds ghostty's NIFs from this checkout when GHOSTTY_BUILD=1.
+      {:zigler, "~> 0.15.2", runtime: false},
       {:phoenix, "~> 1.8"},
       {:phoenix_html, "~> 4.1"},
       {:phoenix_live_view, "~> 1.1"},

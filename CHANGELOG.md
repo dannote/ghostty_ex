@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Changed
+
+- Build against libghostty-vt 1.1.0 (`vt-1.1.0`). Use Zig 0.17 to build the library and Zig 0.15.2 to build the NIFs.
+- Document `:max_scrollback` as a byte limit.
+
 ## 0.5.0 (2026-07-29)
 
 ### Added

@@ -5,15 +5,16 @@ defmodule Mix.Tasks.Ghostty.Setup do
   Clones the Ghostty source, builds libghostty-vt, and installs the
   shared library and headers into `priv/`.
 
-  This only needs to run once. After that, `GHOSTTY_BUILD=1 mix compile`
-  will find the library in `priv/` and build the NIF from source.
+  Run setup when the configured Ghostty revision changes. Then run
+  `GHOSTTY_BUILD=1 mix compile` to build the NIFs from source.
 
-  Set `GHOSTTY_SOURCE_DIR` to skip cloning and use a local checkout.
+  Keep Zig 0.15.2 on `PATH` for the NIFs and set `GHOSTTY_ZIG` to the
+  Zig 0.17.0 executable for libghostty-vt.
 
-  ## Examples
+      GHOSTTY_ZIG=zig-0.17 mix ghostty.setup
 
-      mix ghostty.setup
-      GHOSTTY_SOURCE_DIR=~/code/ghostty mix ghostty.setup
+  Set `GHOSTTY_SOURCE_DIR` to use a local checkout at the revision in
+  `.ghostty-ref`.
 
   """
 
@@ -24,49 +25,52 @@ defmodule Mix.Tasks.Ghostty.Setup do
 
   @impl true
   def run(_args) do
-    source_dir = source_dir()
-    ensure_source(source_dir)
+    source_dir = prepare_source(System.get_env("GHOSTTY_SOURCE_DIR"), ghostty_ref())
     build(source_dir)
     install(source_dir)
     install_to_build()
     Mix.shell().info("Done. Run: GHOSTTY_BUILD=1 mix compile")
   end
 
-  defp source_dir do
-    System.get_env("GHOSTTY_SOURCE_DIR") ||
-      Path.join(System.tmp_dir!(), "ghostty-src")
+  defp prepare_source(nil, ref) do
+    dir = Path.join(System.tmp_dir!(), "ghostty-src-#{ref}")
+    ensure_checkout(dir, ref)
+    dir
   end
 
-  defp ensure_source(dir) do
-    if System.get_env("GHOSTTY_SOURCE_DIR") do
-      unless File.dir?(dir) do
-        Mix.raise("GHOSTTY_SOURCE_DIR=#{dir} does not exist")
-      end
-
-      Mix.shell().info("Using local Ghostty source: #{dir}")
-    else
-      if File.dir?(Path.join(dir, ".git")) do
-        Mix.shell().info("Ghostty source already cloned at #{dir}")
-      else
-        ref = ghostty_ref()
-        Mix.shell().info("Cloning ghostty (#{short_ref(ref)})...")
-        cmd!("git", ["init", dir])
-        cmd!("git", ["-C", dir, "remote", "add", "origin", @ghostty_repo])
-        cmd!("git", ["-C", dir, "fetch", "--depth", "1", "origin", ref])
-        cmd!("git", ["-C", dir, "checkout", "--detach", "FETCH_HEAD"])
-      end
+  defp prepare_source(dir, ref) do
+    unless File.dir?(dir) do
+      Mix.raise("GHOSTTY_SOURCE_DIR=#{dir} does not exist")
     end
+
+    unless checkout_at?(dir, ref) do
+      Mix.raise("GHOSTTY_SOURCE_DIR=#{dir} must be a Ghostty checkout at #{ref} from #{@ghostty_ref_file}")
+    end
+
+    Mix.shell().info("Using local Ghostty source: #{dir}")
+    dir
+  end
+
+  defp ensure_checkout(dir, ref) do
+    if checkout_at?(dir, ref) do
+      Mix.shell().info("Ghostty source already cloned at #{dir}")
+    else
+      Mix.shell().info("Cloning ghostty (#{String.slice(ref, 0, 7)})...")
+      cmd!("git", ["init", dir])
+      cmd!("git", ["-C", dir, "fetch", "--depth", "1", @ghostty_repo, ref])
+      cmd!("git", ["-C", dir, "checkout", "--detach", "FETCH_HEAD"])
+    end
+  end
+
+  defp checkout_at?(dir, ref) do
+    File.exists?(Path.join(dir, ".git")) and
+      System.cmd("git", ["-C", dir, "rev-parse", "--verify", "HEAD"], stderr_to_stdout: true) == {ref <> "\n", 0}
   end
 
   defp build(source_dir) do
-    zig_out = Path.join(source_dir, "zig-out")
-
-    if File.dir?(Path.join(zig_out, "lib")) do
-      Mix.shell().info("libghostty-vt already built (delete #{zig_out} to rebuild)")
-    else
-      Mix.shell().info("Building libghostty-vt...")
-      cmd!("zig", ["build", "-Demit-lib-vt", "-Doptimize=ReleaseFast"], cd: source_dir)
-    end
+    Mix.shell().info("Building libghostty-vt...")
+    zig = System.get_env("GHOSTTY_ZIG") || "zig"
+    cmd!(zig, ["build", "-Demit-lib-vt", "-Doptimize=ReleaseFast"], cd: source_dir)
   end
 
   defp install(source_dir) do
@@ -161,6 +165,4 @@ defmodule Mix.Tasks.Ghostty.Setup do
     |> File.read!()
     |> String.trim()
   end
-
-  defp short_ref(ref), do: String.slice(ref, 0, 7)
 end

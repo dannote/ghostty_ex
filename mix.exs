@@ -35,6 +35,7 @@ defmodule Ghostty.MixProject do
   defp aliases do
     [
       compile: [&compile_with_ghostty_priv/1],
+      "ghostty.setup": [&ghostty_setup/1],
       lint: [
         "format --check-formatted",
         "credo --strict",
@@ -51,6 +52,13 @@ defmodule Ghostty.MixProject do
         "test"
       ]
     ]
+  end
+
+  # Load the task directly: Mix would otherwise compile the NIFs before
+  # setup has built libghostty-vt.
+  defp ghostty_setup(args) do
+    Code.require_file("lib/mix/tasks/ghostty.setup.ex", __DIR__)
+    Mix.Task.run("ghostty.setup", args)
   end
 
   defp compile_with_ghostty_priv(args) do

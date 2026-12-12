@@ -3,16 +3,13 @@
 ## Build
 
 ```sh
-mix ghostty.setup              # clone Ghostty, build libghostty-vt into priv/
-GHOSTTY_BUILD=1 mix compile    # build NIF from source (requires Zig 0.15+)
-mix test                       # full suite
+GHOSTTY_ZIG=zig-0.17 mix ghostty.setup
+GHOSTTY_BUILD=1 mix compile    # build NIFs with Zig 0.15.2
+GHOSTTY_BUILD=1 mix test
 ```
 
-Or use a local Ghostty checkout:
-
-```sh
-GHOSTTY_SOURCE_DIR=~/code/ghostty mix ghostty.setup
-```
+Set `GHOSTTY_SOURCE_DIR` when running setup to use a local checkout at
+the revision in `.ghostty-ref`.
 
 Set `GHOSTTY_BUILD=1` for any compilation that touches Zig code.
 Without it, precompiled NIF binaries are downloaded from GitHub releases.
@@ -87,11 +84,7 @@ Normal release flow:
    mix compile
    ```
    On supported platforms, this should download the precompiled terminal and PTY NIFs.
-8. Optionally verify source-build path too:
-   ```sh
-   mix ghostty.setup
-   GHOSTTY_BUILD=1 mix test
-   ```
+8. Optionally verify the source build using the commands under [Build](#build).
 9. Publish to Hex:
    ```sh
    mix hex.publish

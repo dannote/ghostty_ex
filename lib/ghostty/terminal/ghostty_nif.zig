@@ -266,12 +266,14 @@ fn on_title_changed(terminal: g.GhosttyTerminal, userdata: ?*anyopaque) callconv
 
 pub fn nif_new(cols: u16, rows: u16, max_scrollback: u32) !TerminalResource {
     var terminal: g.GhosttyTerminal = undefined;
-    const result = g.ghostty_terminal_new(null, &terminal, .{
-        .cols = cols,
-        .rows = rows,
-        .max_scrollback = max_scrollback,
-    });
-    if (result != g.GHOSTTY_SUCCESS) return error.terminal_creation_failed;
+    if (g.ghostty_terminal_new(null, &terminal, cols, rows) != g.GHOSTTY_SUCCESS)
+        return error.terminal_creation_failed;
+    errdefer g.ghostty_terminal_free(terminal);
+
+    const max_bytes: usize = max_scrollback;
+    if (g.ghostty_terminal_set(terminal, g.GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_BYTES, &max_bytes) != g.GHOSTTY_SUCCESS)
+        return error.terminal_creation_failed;
+
     return TerminalResource.create(.{ .terminal = terminal }, .{});
 }
 
@@ -345,8 +347,8 @@ pub fn nif_reset(res: TerminalResource) void {
 }
 
 pub fn nif_scroll(res: TerminalResource, delta: i32) void {
-    g.ghostty_terminal_scroll_viewport(res.unpack().terminal, .{
-        .tag = g.GHOSTTY_SCROLL_VIEWPORT_DELTA,
+    _ = g.ghostty_terminal_scroll_viewport(res.unpack().terminal, .{
+        .tag = g.GHOSTTY_TERMINAL_SCROLL_VIEWPORT_DELTA,
         .value = .{ .delta = @intCast(delta) },
     });
 }
@@ -363,24 +365,24 @@ pub fn nif_get_cursor(res: TerminalResource) !beam.term {
 pub fn nif_snapshot(res: TerminalResource, format_str: []const u8) !beam.term {
     const t = res.unpack().terminal;
 
-    const emit: c_uint = if (eql(format_str, "plain"))
-        @intCast(g.GHOSTTY_FORMATTER_FORMAT_PLAIN)
+    const emit: g.GhosttyFormatterFormat = if (eql(format_str, "plain"))
+        g.GHOSTTY_FORMATTER_FORMAT_PLAIN
     else if (eql(format_str, "html"))
-        @intCast(g.GHOSTTY_FORMATTER_FORMAT_HTML)
+        g.GHOSTTY_FORMATTER_FORMAT_HTML
     else if (eql(format_str, "vt"))
-        @intCast(g.GHOSTTY_FORMATTER_FORMAT_VT)
+        g.GHOSTTY_FORMATTER_FORMAT_VT
     else
         return error.badarg;
 
-    var opts: g.GhosttyFormatterTerminalOptions = std.mem.zeroes(g.GhosttyFormatterTerminalOptions);
-    opts.size = @sizeOf(g.GhosttyFormatterTerminalOptions);
-    opts.emit = emit;
-    opts.trim = true;
-
     var fmtr: g.GhosttyFormatter = undefined;
-    if (g.ghostty_formatter_terminal_new(null, &fmtr, t, opts) != g.GHOSTTY_SUCCESS)
+    if (g.ghostty_formatter_terminal_new(null, &fmtr, t) != g.GHOSTTY_SUCCESS)
         return error.formatter_creation_failed;
     defer g.ghostty_formatter_free(fmtr);
+
+    const extras: g.GhosttyFormatterExtras = g.GHOSTTY_FORMATTER_EXTRAS_NONE;
+    if (g.ghostty_formatter_set(fmtr, g.GHOSTTY_FORMATTER_OPT_EMIT, &emit) != g.GHOSTTY_SUCCESS or
+        g.ghostty_formatter_set(fmtr, g.GHOSTTY_FORMATTER_OPT_EXTRAS, &extras) != g.GHOSTTY_SUCCESS)
+        return error.formatter_creation_failed;
 
     var needed: usize = 0;
     _ = g.ghostty_formatter_format_buf(fmtr, null, 0, &needed);
@@ -403,21 +405,22 @@ pub fn nif_encode_key(res: TerminalResource, action: u8, key: u32, mods: u16, ut
         return error.encoder_creation_failed;
     defer g.ghostty_key_encoder_free(encoder);
 
-    g.ghostty_key_encoder_setopt_from_terminal(encoder, t);
+    if (g.ghostty_key_encoder_set_from_terminal(encoder, t) != g.GHOSTTY_SUCCESS)
+        return error.encoder_creation_failed;
 
     var event: g.GhosttyKeyEvent = undefined;
     if (g.ghostty_key_event_new(null, &event) != g.GHOSTTY_SUCCESS)
         return error.event_creation_failed;
     defer g.ghostty_key_event_free(event);
 
-    g.ghostty_key_event_set_action(event, @intCast(action));
-    g.ghostty_key_event_set_key(event, @intCast(key));
-    g.ghostty_key_event_set_mods(event, mods);
+    try check(g.ghostty_key_event_set_action(event, @intCast(action)));
+    try check(g.ghostty_key_event_set_key(event, @intCast(key)));
+    try check(g.ghostty_key_event_set_mods(event, mods));
     if (utf8.len > 0) {
-        g.ghostty_key_event_set_utf8(event, @ptrCast(utf8.ptr), utf8.len);
+        try check(g.ghostty_key_event_set_utf8(event, .{ .ptr = utf8.ptr, .len = utf8.len }));
     }
     if (unshifted_codepoint > 0) {
-        g.ghostty_key_event_set_unshifted_codepoint(event, unshifted_codepoint);
+        try check(g.ghostty_key_event_set_unshifted_codepoint(event, unshifted_codepoint));
     }
 
     var buf: [128]u8 = undefined;
@@ -450,7 +453,8 @@ pub fn nif_encode_mouse(res: TerminalResource, action: u8, button: u8, mods: u16
         return error.encoder_creation_failed;
     defer g.ghostty_mouse_encoder_free(encoder);
 
-    g.ghostty_mouse_encoder_setopt_from_terminal(encoder, t);
+    if (g.ghostty_mouse_encoder_set_from_terminal(encoder, t) != g.GHOSTTY_SUCCESS)
+        return error.encoder_creation_failed;
 
     const size = g.GhosttyMouseEncoderSize{
         .size = @sizeOf(g.GhosttyMouseEncoderSize),
@@ -459,19 +463,20 @@ pub fn nif_encode_mouse(res: TerminalResource, action: u8, button: u8, mods: u16
         .cell_width = 10,
         .cell_height = 20,
     };
-    g.ghostty_mouse_encoder_setopt(encoder, g.GHOSTTY_MOUSE_ENCODER_OPT_SIZE, @ptrCast(&size));
+    if (g.ghostty_mouse_encoder_set(encoder, g.GHOSTTY_MOUSE_ENCODER_OPT_SIZE, @ptrCast(&size)) != g.GHOSTTY_SUCCESS)
+        return error.encoder_creation_failed;
 
     var event: g.GhosttyMouseEvent = undefined;
     if (g.ghostty_mouse_event_new(null, &event) != g.GHOSTTY_SUCCESS)
         return error.event_creation_failed;
     defer g.ghostty_mouse_event_free(event);
 
-    g.ghostty_mouse_event_set_action(event, @intCast(action));
+    try check(g.ghostty_mouse_event_set_action(event, @intCast(action)));
     if (button > 0) {
-        g.ghostty_mouse_event_set_button(event, @intCast(button));
+        try check(g.ghostty_mouse_event_set_button(event, @intCast(button)));
     }
-    g.ghostty_mouse_event_set_mods(event, mods);
-    g.ghostty_mouse_event_set_position(event, .{ .x = x, .y = y });
+    try check(g.ghostty_mouse_event_set_mods(event, mods));
+    try check(g.ghostty_mouse_event_set_position(event, .{ .x = x, .y = y }));
 
     var buf: [128]u8 = undefined;
     var written: usize = 0;
@@ -559,23 +564,17 @@ fn make_cells_term(state: g.GhosttyRenderState) !beam.term {
         while (g.ghostty_render_state_row_cells_next(row_cells)) : (col_idx += 1) {
             if (col_idx >= num_cols) break;
 
-            var grapheme_len: u32 = 0;
-            _ = g.ghostty_render_state_row_cells_get(row_cells, g.GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_GRAPHEMES_LEN, &grapheme_len);
+            var cp_buf: [16]u32 = undefined;
+            var graphemes: g.GhosttyCodepointBuffer = .{ .ptr = &cp_buf, .cap = cp_buf.len, .len = 0 };
+            // GHOSTTY_OUT_OF_SPACE still fills the buffer with the prefix.
+            _ = g.ghostty_render_state_row_cells_get(row_cells, g.GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_GRAPHEMES_BUF, &graphemes);
 
-            var char_term: beam.term = beam.make("", .{});
-            if (grapheme_len > 0) {
-                var cp_buf: [16]u32 = undefined;
-                const cp_count = @min(grapheme_len, 16);
-                _ = g.ghostty_render_state_row_cells_get(row_cells, g.GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_GRAPHEMES_BUF, &cp_buf);
-
-                var utf8_buf: [64]u8 = undefined;
-                var utf8_len: usize = 0;
-                for (cp_buf[0..cp_count]) |cp| {
-                    const n = std.unicode.utf8Encode(@intCast(cp), utf8_buf[utf8_len..]) catch break;
-                    utf8_len += n;
-                }
-                char_term = beam.make(utf8_buf[0..utf8_len], .{});
+            var utf8_buf: [cp_buf.len * 4]u8 = undefined;
+            var utf8_len: usize = 0;
+            for (cp_buf[0..@min(graphemes.len, cp_buf.len)]) |cp| {
+                utf8_len += std.unicode.utf8Encode(@intCast(cp), utf8_buf[utf8_len..]) catch break;
             }
+            const char_term = beam.make(utf8_buf[0..utf8_len], .{});
 
             var fg_term: beam.term = beam.make(.nil, .{});
             var bg_term: beam.term = beam.make(.nil, .{});
@@ -591,18 +590,19 @@ fn make_cells_term(state: g.GhosttyRenderState) !beam.term {
             }
 
             var style: g.GhosttyStyle = std.mem.zeroes(g.GhosttyStyle);
-            style.size = @sizeOf(g.GhosttyStyle);
             _ = g.ghostty_render_state_row_cells_get(row_cells, g.GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_STYLE, &style);
 
+            // `Ghostty.Terminal.Cell`'s bits, which differ from libghostty-vt's.
+            const style_flags = style.flags;
             var flags: u16 = 0;
-            if (style.bold) flags |= 1;
-            if (style.italic) flags |= 2;
-            if (style.faint) flags |= 4;
-            if (style.underline != 0) flags |= 8;
-            if (style.strikethrough) flags |= 16;
-            if (style.inverse) flags |= 32;
-            if (style.blink) flags |= 64;
-            if (style.overline) flags |= 128;
+            if (style_flags & g.GHOSTTY_STYLE_FLAG_BOLD != 0) flags |= 1;
+            if (style_flags & g.GHOSTTY_STYLE_FLAG_ITALIC != 0) flags |= 2;
+            if (style_flags & g.GHOSTTY_STYLE_FLAG_FAINT != 0) flags |= 4;
+            if (style_flags & g.GHOSTTY_STYLE_UNDERLINE_MASK != 0) flags |= 8;
+            if (style_flags & g.GHOSTTY_STYLE_FLAG_STRIKETHROUGH != 0) flags |= 16;
+            if (style_flags & g.GHOSTTY_STYLE_FLAG_INVERSE != 0) flags |= 32;
+            if (style_flags & g.GHOSTTY_STYLE_FLAG_BLINK != 0) flags |= 64;
+            if (style_flags & g.GHOSTTY_STYLE_FLAG_OVERLINE != 0) flags |= 128;
 
             cells_list[col_idx] = beam.make(.{ char_term, fg_term, bg_term, flags }, .{});
         }
@@ -634,13 +634,13 @@ fn make_cursor_term(state: g.GhosttyRenderState) beam.term {
         _ = g.ghostty_render_state_get(state, g.GHOSTTY_RENDER_STATE_DATA_CURSOR_VIEWPORT_WIDE_TAIL, &wide_tail);
     }
 
-    var visual_style: c_uint = g.GHOSTTY_RENDER_STATE_CURSOR_VISUAL_STYLE_BLOCK;
+    var visual_style: g.GhosttyCursorStyle = g.GHOSTTY_CURSOR_STYLE_BLOCK;
     _ = g.ghostty_render_state_get(state, g.GHOSTTY_RENDER_STATE_DATA_CURSOR_VISUAL_STYLE, &visual_style);
 
     const style_term = switch (visual_style) {
-        g.GHOSTTY_RENDER_STATE_CURSOR_VISUAL_STYLE_BAR => beam.make(.bar, .{}),
-        g.GHOSTTY_RENDER_STATE_CURSOR_VISUAL_STYLE_UNDERLINE => beam.make(.underline, .{}),
-        g.GHOSTTY_RENDER_STATE_CURSOR_VISUAL_STYLE_BLOCK_HOLLOW => beam.make(.block_hollow, .{}),
+        g.GHOSTTY_CURSOR_STYLE_BAR => beam.make(.bar, .{}),
+        g.GHOSTTY_CURSOR_STYLE_UNDERLINE => beam.make(.underline, .{}),
+        g.GHOSTTY_CURSOR_STYLE_BLOCK_HOLLOW => beam.make(.block_hollow, .{}),
         else => beam.make(.block, .{}),
     };
 
@@ -685,26 +685,19 @@ fn make_mouse_modes_term(terminal: g.GhosttyTerminal) beam.term {
     var tracking = false;
     _ = g.ghostty_terminal_get(terminal, g.GHOSTTY_TERMINAL_DATA_MOUSE_TRACKING, &tracking);
 
-    var x10 = false;
-    _ = g.ghostty_terminal_mode_get(terminal, dec_mode(9), &x10);
-
-    var normal = false;
-    _ = g.ghostty_terminal_mode_get(terminal, dec_mode(1000), &normal);
-
-    var button = false;
-    _ = g.ghostty_terminal_mode_get(terminal, dec_mode(1002), &button);
-
-    var any = false;
-    _ = g.ghostty_terminal_mode_get(terminal, dec_mode(1003), &any);
-
-    var sgr = false;
-    _ = g.ghostty_terminal_mode_get(terminal, dec_mode(1006), &sgr);
+    const x10 = mode_enabled(terminal, 9);
+    const normal = mode_enabled(terminal, 1000);
+    const button = mode_enabled(terminal, 1002);
+    const any = mode_enabled(terminal, 1003);
+    const sgr = mode_enabled(terminal, 1006);
 
     return beam.make(.{ tracking, x10, normal, button, any, sgr }, .{});
 }
 
-fn dec_mode(value: u16) g.GhosttyMode {
-    return g.ghostty_mode_new(value, false);
+fn mode_enabled(terminal: g.GhosttyTerminal, dec_mode: u16) bool {
+    var config: g.GhosttyTerminalModeConfig = .{ .mode = g.ghostty_mode_new(dec_mode, false), .value = false };
+    if (g.ghostty_terminal_get(terminal, g.GHOSTTY_TERMINAL_DATA_MODE, &config) != g.GHOSTTY_SUCCESS) return false;
+    return config.value;
 }
 
 pub fn nif_scrollbar(res: TerminalResource) beam.term {
@@ -716,9 +709,11 @@ pub fn nif_scrollbar(res: TerminalResource) beam.term {
 
 pub fn nif_focus_mode(res: TerminalResource) bool {
     const t = res.unpack().terminal;
-    var enabled: bool = false;
-    _ = g.ghostty_terminal_mode_get(t, dec_mode(1004), &enabled);
-    return enabled;
+    return mode_enabled(t, 1004);
+}
+
+fn check(result: g.GhosttyResult) !void {
+    if (result != g.GHOSTTY_SUCCESS) return error.invalid_value;
 }
 
 fn eql(a: []const u8, comptime b: []const u8) bool {

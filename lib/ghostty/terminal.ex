@@ -118,7 +118,8 @@ defmodule Ghostty.Terminal do
 
     * `:cols` - number of columns (default: `80`)
     * `:rows` - number of rows (default: `24`)
-    * `:max_scrollback` - maximum scrollback lines (default: `10_000`)
+    * `:max_scrollback` - scrollback byte limit, rounded to whole pages
+      (default: `10_000`). Set to `0` to disable scrollback.
     * `:foreground` - default foreground as `{red, green, blue}`
     * `:background` - default background as `{red, green, blue}`
     * `:cursor_color` - default cursor color as `{red, green, blue}`
