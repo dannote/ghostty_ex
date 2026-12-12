@@ -180,6 +180,21 @@ Ghostty.PTY.resize(pty, 120, 40)
 Ghostty.Terminal.resize(term, 120, 40)
 ```
 
+Use `:cwd` to set the child's working directory and `:env` to set or remove
+variables. A `nil` value removes a variable. Call `Ghostty.PTY.os_pid/1` for
+the child's OS process ID.
+
+```elixir
+{:ok, pty} =
+  Ghostty.PTY.start_link(
+    cmd: "claude",
+    cwd: "/path/to/project",
+    env: [{"TERM", "xterm-256color"}, {"TERM_PROGRAM", nil}]
+  )
+
+Ghostty.PTY.os_pid(pty)
+```
+
 ## LiveView
 
 Install the LiveView hook into a Phoenix app with:

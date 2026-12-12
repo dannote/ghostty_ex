@@ -59,6 +59,69 @@ defmodule Ghostty.PTYTest do
       assert_close(pty)
     end
 
+    test "sets and removes environment variables for the child only" do
+      System.put_env("GHOSTTY_PTY_TEST_REMOVED", "inherited")
+      on_exit(fn -> System.delete_env("GHOSTTY_PTY_TEST_REMOVED") end)
+
+      {:ok, pty} =
+        Ghostty.PTY.start_link(
+          cmd: "/bin/sh",
+          args: ["-c", ~S(printf '[%s|%s]' "$GHOSTTY_PTY_TEST_SET" "${GHOSTTY_PTY_TEST_REMOVED-removed}")],
+          env: [{"GHOSTTY_PTY_TEST_SET", "set"}, {"GHOSTTY_PTY_TEST_REMOVED", nil}]
+        )
+
+      wait_until_output("[set|removed]")
+      assert System.get_env("GHOSTTY_PTY_TEST_REMOVED") == "inherited"
+      assert_close(pty)
+    end
+
+    @tag :tmp_dir
+    test "runs in cwd, resolves PATH there, and preserves argv[0]", %{tmp_dir: dir} do
+      bin = Path.join(dir, "bin")
+      File.mkdir!(bin)
+      File.mkdir_p!(Path.join(dir, "first/ghostty-test-sh"))
+      File.ln_s!("/bin/sh", Path.join(bin, "ghostty-test-sh"))
+
+      {:ok, pty} =
+        Ghostty.PTY.start_link(
+          cmd: "ghostty-test-sh",
+          args: ["-c", ~S(test -x "bin/$0" && printf '[%s]' "$0")],
+          cwd: dir,
+          env: [{"PATH", "first:bin"}]
+        )
+
+      wait_until_output("[ghostty-test-sh]")
+      assert_close(pty)
+    end
+
+    @tag :tmp_dir
+    test "runs executable shell scripts without a shebang", %{tmp_dir: dir} do
+      script = Path.join(dir, "script")
+      File.write!(script, ~S(printf '[%s]' "$1"))
+      File.chmod!(script, 0o700)
+
+      {:ok, pty} = Ghostty.PTY.start_link(cmd: script, args: ["hello world"])
+      wait_until_output("[hello world]")
+      assert_close(pty)
+    end
+
+    test "os_pid is the child's process id" do
+      {:ok, pty} = Ghostty.PTY.start_link(cmd: "/bin/sh", args: ["-c", ~S(printf 'pid=%s;' $$)])
+
+      wait_until_output("pid=#{Ghostty.PTY.os_pid(pty)};")
+      assert_close(pty)
+    end
+
+    @tag :tmp_dir
+    test "rejects a cwd that is not a directory", %{tmp_dir: dir} do
+      Process.flag(:trap_exit, true)
+
+      assert {:error, {:pty_open_failed, message}} =
+               Ghostty.PTY.start_link(cmd: "/bin/sh", cwd: Path.join(dir, "missing"))
+
+      assert message =~ "cwd"
+    end
+
     test "rejects invalid reader start timeout" do
       Process.flag(:trap_exit, true)
 

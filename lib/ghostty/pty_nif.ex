@@ -13,9 +13,10 @@ defmodule Ghostty.PTY.Nif do
     c: [headers: [c: "pty_nif.h"]],
     resources: [:PtyResource],
     nifs: [
-      nif_pty_open: 5,
+      nif_pty_open: 7,
       nif_pty_write: 2,
       nif_pty_resize: 3,
+      nif_pty_os_pid: 1,
       nif_pty_close: 1
     ]
 end

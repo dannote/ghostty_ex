@@ -5,6 +5,7 @@
 ### Added
 
 - Enable OSC 7501 support queries and receive `{:program_status, report}` messages with `Ghostty.Terminal.start_link(program_status: true)`.
+- Run a `Ghostty.PTY` child in a working directory (`:cwd`) with environment variables set or removed (`:env`), and read its process ID with `Ghostty.PTY.os_pid/1`.
 
 ### Changed
 

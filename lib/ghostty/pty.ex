@@ -35,6 +35,8 @@ defmodule Ghostty.PTY do
   @type option ::
           {:cmd, Path.t()}
           | {:args, [String.t()]}
+          | {:cwd, Path.t()}
+          | {:env, [{String.t(), String.t() | nil}]}
           | {:cols, pos_integer()}
           | {:rows, pos_integer()}
           | {:reader_start_timeout, timeout()}
@@ -51,6 +53,11 @@ defmodule Ghostty.PTY do
 
     * `:cmd` — command to run (default: `$SHELL` or `/bin/sh`)
     * `:args` — argument list (default: `[]`)
+    * `:cwd` — the child's working directory (default: the BEAM's)
+    * `:env` — environment variables to set for the child, as
+      `{name, value}` pairs. A `nil` value removes the variable. The child
+      inherits the rest of the BEAM's environment, and `:cmd` is looked up
+      on the child's `PATH`.
     * `:cols` — terminal width in columns (default: `80`)
     * `:rows` — terminal height in rows (default: `24`)
     * `:reader_start_timeout` — how long to wait for the PTY reader thread to start (default: `1_000`)
@@ -89,6 +96,10 @@ defmodule Ghostty.PTY do
     GenServer.call(pty, {:resize, cols, rows})
   end
 
+  @doc "Returns the OS process id of the child."
+  @spec os_pid(GenServer.server()) :: pos_integer()
+  def os_pid(pty), do: GenServer.call(pty, :os_pid)
+
   @doc """
   Closes the PTY and terminates the child process.
 
@@ -103,6 +114,7 @@ defmodule Ghostty.PTY do
   def init(opts) do
     cmd = Keyword.get(opts, :cmd, System.get_env("SHELL") || "/bin/sh")
     args = Keyword.get(opts, :args, [])
+    env = child_env(Keyword.get(opts, :env, []))
     cols = Keyword.get(opts, :cols, 80)
     rows = Keyword.get(opts, :rows, 24)
     owner = Keyword.fetch!(opts, :owner)
@@ -111,7 +123,10 @@ defmodule Ghostty.PTY do
     validate_size!(cols, rows)
     validate_timeout!(reader_start_timeout, :reader_start_timeout)
 
-    ref = Nif.nif_pty_open(cmd, args, cols, rows, self())
+    cwd = working_directory(Keyword.get(opts, :cwd))
+    paths = executable_paths(cmd, env)
+    env = Enum.map(env, fn {name, value} -> name <> "=" <> value end)
+    ref = Nif.nif_pty_open(paths, [cmd | args], cols, rows, self(), cwd, env)
     wait_until_reader_ready(reader_start_timeout)
     {:ok, %__MODULE__{ref: ref, owner: owner}}
   rescue
@@ -135,6 +150,8 @@ defmodule Ghostty.PTY do
     {:reply, :ok, state}
   end
 
+  def handle_call(:os_pid, _from, state), do: {:reply, Nif.nif_pty_os_pid(state.ref), state}
+
   @impl true
   def handle_info({:pty_data, data}, state) do
     send(state.owner, {:data, data})
@@ -144,6 +161,50 @@ defmodule Ghostty.PTY do
   def handle_info({:pty_exit, status}, state) do
     send(state.owner, {:exit, status})
     {:noreply, state}
+  end
+
+  defp child_env(overrides) when is_list(overrides) do
+    Enum.reduce(overrides, System.get_env(), &apply_env_entry/2)
+  end
+
+  defp child_env(_overrides), do: raise(ArgumentError, "expected env to be a list of {name, value | nil}")
+
+  defp apply_env_entry({name, value}, env) when is_binary(name) and (is_binary(value) or is_nil(value)) do
+    if name == "" or :binary.match(name, ["=", <<0>>]) != :nomatch do
+      raise ArgumentError, "expected env names to be nonempty and contain neither '=' nor NUL"
+    end
+
+    if is_binary(value) and :binary.match(value, <<0>>) != :nomatch do
+      raise ArgumentError, "expected env values without NUL"
+    end
+
+    if is_nil(value), do: Map.delete(env, name), else: Map.put(env, name, value)
+  end
+
+  defp apply_env_entry(_entry, _env), do: raise(ArgumentError, "expected env entries as {name, value | nil}")
+
+  defp executable_paths(cmd, env) do
+    if String.contains?(cmd, "/") or cmd == "" do
+      [cmd]
+    else
+      env
+      |> Map.get("PATH", "/bin:/usr/bin")
+      |> String.split(":")
+      |> Enum.map(fn
+        "" -> cmd
+        dir -> dir <> "/" <> cmd
+      end)
+    end
+  end
+
+  defp working_directory(nil), do: nil
+
+  defp working_directory(cwd) do
+    if is_binary(cwd) and File.dir?(cwd) do
+      Path.absname(cwd)
+    else
+      raise ArgumentError, "expected cwd to be a directory, got: #{inspect(cwd)}"
+    end
   end
 
   defp wait_until_reader_ready(timeout) do
