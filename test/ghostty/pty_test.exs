@@ -2,27 +2,21 @@ defmodule Ghostty.PTYTest do
   use ExUnit.Case, async: false
 
   @pty_event_timeout_ms 3_000
-  @poll_interval_ms 20
+  @waiting_child [cmd: "/bin/sh", args: ["-c", "printf '[ready]'; read -r line"]]
 
   describe "start_link/1" do
     test "captures command output" do
-      {:ok, pty} =
-        Ghostty.PTY.start_link(
-          cmd: "/bin/sh",
-          args: ["-c", "printf hello_from_pty; sleep 0.2"]
-        )
-
-      data = wait_until_output("hello_from_pty")
-      assert data =~ "hello_from_pty"
+      {:ok, pty} = Ghostty.PTY.start_link(cmd: "/bin/sh", args: ["-c", "printf hello_from_pty"])
+      wait_until_output("hello_from_pty")
       assert_close(pty)
     end
 
     test "writes to child stdin" do
-      {:ok, pty} = Ghostty.PTY.start_link(cmd: "/bin/cat")
+      {:ok, pty} =
+        Ghostty.PTY.start_link(cmd: "/bin/sh", args: ["-c", ~S(IFS= read -r line && printf 'child:%s' "$line")])
 
-      Ghostty.PTY.write(pty, "echo_this\r")
-      data = wait_until_output("echo_this")
-      assert data =~ "echo_this"
+      assert :ok = Ghostty.PTY.write(pty, "echo_this\r")
+      wait_until_output("child:echo_this")
       assert_close(pty)
     end
 
@@ -36,45 +30,32 @@ defmodule Ghostty.PTYTest do
     end
 
     test "child sees a real TTY" do
-      {:ok, pty} =
-        Ghostty.PTY.start_link(
-          cmd: "/usr/bin/python3",
-          args: [
-            "-c",
-            "import os, sys, time; print('tty' if os.isatty(0) else 'not_tty'); sys.stdout.flush(); time.sleep(0.2)"
-          ]
-        )
-
-      data = wait_until_output("tty")
-      assert data =~ "tty"
-      refute data =~ "not_tty"
+      {:ok, pty} = Ghostty.PTY.start_link(cmd: "/bin/sh", args: ["-c", "test -t 0 && printf '[tty]'"])
+      wait_until_output("[tty]")
       assert_close(pty)
     end
 
     test "passes argv entries without shell joining" do
       {:ok, pty} =
         Ghostty.PTY.start_link(
-          cmd: "/usr/bin/python3",
-          args: [
-            "-c",
-            "import sys, time; print(repr(sys.argv)); sys.stdout.flush(); time.sleep(0.2)",
-            "hello world"
-          ]
+          cmd: "/bin/sh",
+          args: ["-c", ~S(test "$#" -eq 1 && printf '[%s]' "$1"), "sh", "hello world"]
         )
 
-      data = wait_until_output("['-c', 'hello world']")
-      assert data =~ "['-c', 'hello world']"
+      wait_until_output("[hello world]")
       assert_close(pty)
     end
 
     test "resize does not crash" do
-      {:ok, pty} = Ghostty.PTY.start_link(cmd: "/bin/cat")
+      {:ok, pty} = Ghostty.PTY.start_link(@waiting_child)
+      wait_until_output("[ready]")
       assert :ok = Ghostty.PTY.resize(pty, 120, 40)
       assert_close(pty)
     end
 
     test "accepts configurable reader start timeout" do
-      {:ok, pty} = Ghostty.PTY.start_link(cmd: "/bin/cat", reader_start_timeout: @pty_event_timeout_ms)
+      {:ok, pty} = Ghostty.PTY.start_link(@waiting_child ++ [reader_start_timeout: @pty_event_timeout_ms])
+      wait_until_output("[ready]")
       assert_close(pty)
     end
 
@@ -82,7 +63,7 @@ defmodule Ghostty.PTYTest do
       Process.flag(:trap_exit, true)
 
       assert {:error, {:pty_open_failed, message}} =
-               Ghostty.PTY.start_link(cmd: "/bin/cat", reader_start_timeout: -1)
+               Ghostty.PTY.start_link(cmd: "/bin/sh", reader_start_timeout: -1)
 
       assert message =~ "reader_start_timeout"
     end
@@ -101,8 +82,10 @@ defmodule Ghostty.PTYTest do
 
   defp collect_until_output(expected, output, deadline) do
     if output =~ expected do
-      output
+      :ok
     else
+      remaining = max(deadline - System.monotonic_time(:millisecond), 0)
+
       receive do
         {:data, data} ->
           collect_until_output(expected, output <> data, deadline)
@@ -110,12 +93,8 @@ defmodule Ghostty.PTYTest do
         {:exit, status} ->
           flunk("PTY exited with status #{inspect(status)} before output #{inspect(expected)}. Output:\n#{output}")
       after
-        @poll_interval_ms ->
-          if System.monotonic_time(:millisecond) < deadline do
-            collect_until_output(expected, output, deadline)
-          else
-            flunk("Timed out waiting for output #{inspect(expected)}. Output:\n#{output}")
-          end
+        remaining ->
+          flunk("Timed out waiting for output #{inspect(expected)}. Output:\n#{output}")
       end
     end
   end
