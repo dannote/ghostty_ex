@@ -319,14 +319,14 @@ See the [`examples/`](https://github.com/dannote/ghostty_ex/tree/master/examples
 
 ## Development
 
-Keep [Zig](https://ziglang.org) 0.15.2 on `PATH` for the NIFs and set
-`GHOSTTY_ZIG` to the Zig 0.17.0 executable for libghostty-vt.
+Put [Zig](https://ziglang.org) 0.17.0 on `PATH` to build libghostty-vt
+and the NIFs.
 
 ```bash
 git clone https://github.com/dannote/ghostty_ex
 cd ghostty_ex
 mix deps.get
-GHOSTTY_ZIG=zig-0.17 mix ghostty.setup
+mix ghostty.setup
 GHOSTTY_BUILD=1 mix test
 ```
 

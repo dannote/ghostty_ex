@@ -16,7 +16,6 @@ jobs:
         include:
           - { target: x86_64-linux-gnu,   os: ubuntu-latest }
           - { target: aarch64-linux-gnu,  os: ubuntu-latest }
-          # Zig 0.15 cannot link against the macOS 26 SDK shipped by macos-latest.
           - { target: aarch64-macos-none, os: macos-15 }
 
     steps:
@@ -39,11 +38,6 @@ jobs:
           git fetch --depth 1 origin "$GHOSTTY_REF"
           git checkout "$GHOSTTY_REF"
           zig build -Demit-lib-vt -Doptimize=ReleaseFast
-
-      # Zigler 0.15.2 requires Zig 0.15.2 to build the NIFs.
-      - uses: goto-bus-stop/setup-zig@v2
-        with:
-          version: 0.15.2
 
       - name: Install libghostty-vt
         run: |
@@ -165,7 +159,7 @@ jobs:
 
       - uses: goto-bus-stop/setup-zig@v2
         with:
-          version: 0.15.2
+          version: 0.17.0
 
       - uses: erlef/setup-beam@v1
         with:

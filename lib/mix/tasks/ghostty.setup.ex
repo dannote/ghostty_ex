@@ -8,10 +8,7 @@ defmodule Mix.Tasks.Ghostty.Setup do
   Run setup when the configured Ghostty revision changes. Then run
   `GHOSTTY_BUILD=1 mix compile` to build the NIFs from source.
 
-  Keep Zig 0.15.2 on `PATH` for the NIFs and set `GHOSTTY_ZIG` to the
-  Zig 0.17.0 executable for libghostty-vt.
-
-      GHOSTTY_ZIG=zig-0.17 mix ghostty.setup
+  Use Zig 0.17.0.
 
   Set `GHOSTTY_SOURCE_DIR` to use a local checkout at the revision in
   `.ghostty-ref`.
@@ -69,8 +66,7 @@ defmodule Mix.Tasks.Ghostty.Setup do
 
   defp build(source_dir) do
     Mix.shell().info("Building libghostty-vt...")
-    zig = System.get_env("GHOSTTY_ZIG") || "zig"
-    cmd!(zig, ["build", "-Demit-lib-vt", "-Doptimize=ReleaseFast"], cd: source_dir)
+    cmd!("zig", ["build", "-Demit-lib-vt", "-Doptimize=ReleaseFast"], cd: source_dir)
   end
 
   defp install(source_dir) do

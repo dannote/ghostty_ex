@@ -1,7 +1,9 @@
 const std = @import("std");
-const g = @cImport(@cInclude("ghostty/vt.h"));
+const g = @import("ghostty_vt");
 
-fn fuzz_one(_: void, input: []const u8) anyerror!void {
+fn fuzz_one(_: void, smith: *std.testing.Smith) anyerror!void {
+    var buf: [4096]u8 = undefined;
+    const input = buf[0..smith.slice(&buf)];
     var terminal: g.GhosttyTerminal = undefined;
     try std.testing.expect(g.ghostty_terminal_new(null, &terminal, 80, 24) == g.GHOSTTY_SUCCESS);
     defer g.ghostty_terminal_free(terminal);

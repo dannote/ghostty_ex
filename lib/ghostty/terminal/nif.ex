@@ -17,6 +17,7 @@ defmodule Ghostty.Terminal.Nif do
     zig_code_path: "ghostty_nif.zig",
     c: [
       include_dirs: [{:priv, "include"}],
+      headers: [ghostty_vt: {:priv, "include/ghostty/vt.h"}, c: "tty_nif.h"],
       link_lib: [{:priv, @ghostty_vt_lib}]
     ],
     resources: [:TerminalResource, :TtyResource],

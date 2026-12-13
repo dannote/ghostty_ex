@@ -2,15 +2,8 @@ const beam = @import("beam");
 const root = @import("root");
 const std = @import("std");
 const builtin = @import("builtin");
-const g = @cImport(@cInclude("ghostty/vt.h"));
-const c = @cImport({
-    @cInclude("errno.h");
-    @cInclude("fcntl.h");
-    @cInclude("poll.h");
-    @cInclude("sys/ioctl.h");
-    @cInclude("termios.h");
-    @cInclude("unistd.h");
-});
+const g = @import("ghostty_vt");
+const c = @import("c");
 
 const TerminalData = struct {
     terminal: g.GhosttyTerminal,
@@ -94,23 +87,15 @@ fn tty_window_size(fd: c_int) ?c.struct_winsize {
     return size;
 }
 
-fn tty_send_resize(owner: beam.pid, size: c.struct_winsize) void {
-    const env = beam.alloc_env();
-    beam.send(
-        owner,
-        .{ .tty_resize, @as(u16, size.ws_col), @as(u16, size.ws_row) },
-        .{ .env = env },
-    ) catch {};
-    beam.free_env(env);
-}
-
 fn tty_reader_loop(fd: c_int, owner: beam.pid, closed: *std.atomic.Value(bool)) void {
     var buf: [4096]u8 = undefined;
     var last_size = tty_window_size(fd);
 
-    const ready_env = beam.alloc_env();
-    beam.send(owner, .{.tty_ready}, .{ .env = ready_env }) catch {};
-    beam.free_env(ready_env);
+    beam.independent_context(.{});
+    const env = beam.context.env;
+    defer beam.free_env(env);
+    beam.send(owner, .{.tty_ready}, .{}) catch {};
+    beam.clear_env(env, .{});
 
     while (!closed.load(.acquire)) {
         const revents = tty_wait_for_input(fd, 100);
@@ -118,7 +103,8 @@ fn tty_reader_loop(fd: c_int, owner: beam.pid, closed: *std.atomic.Value(bool)) 
         if (tty_window_size(fd)) |current_size| {
             if (last_size == null or current_size.ws_col != last_size.?.ws_col or current_size.ws_row != last_size.?.ws_row) {
                 last_size = current_size;
-                tty_send_resize(owner, current_size);
+                beam.send(owner, .{ .tty_resize, current_size.ws_col, current_size.ws_row }, .{}) catch {};
+                beam.clear_env(env, .{});
             }
         }
 
@@ -129,10 +115,8 @@ fn tty_reader_loop(fd: c_int, owner: beam.pid, closed: *std.atomic.Value(bool)) 
                 const n = c.read(fd, &buf, buf.len);
 
                 if (n > 0) {
-                    const slice = buf[0..@intCast(n)];
-                    const env = beam.alloc_env();
-                    beam.send(owner, .{ .tty_data, beam.make(slice, .{ .env = env }) }, .{ .env = env }) catch {};
-                    beam.free_env(env);
+                    beam.send(owner, .{ .tty_data, buf[0..@intCast(n)] }, .{}) catch {};
+                    beam.clear_env(env, .{});
                     continue;
                 }
 
@@ -143,17 +127,13 @@ fn tty_reader_loop(fd: c_int, owner: beam.pid, closed: *std.atomic.Value(bool)) 
                     return;
                 }
 
-                const env = beam.alloc_env();
-                beam.send(owner, .{.tty_eof}, .{ .env = env }) catch {};
-                beam.free_env(env);
+                beam.send(owner, .{.tty_eof}, .{}) catch {};
                 return;
             }
         }
 
         if (revents & (c.POLLHUP | c.POLLERR) != 0 and revents & c.POLLIN == 0) {
-            const env = beam.alloc_env();
-            beam.send(owner, .{.tty_eof}, .{ .env = env }) catch {};
-            beam.free_env(env);
+            beam.send(owner, .{.tty_eof}, .{}) catch {};
             return;
         }
     }
@@ -462,6 +442,10 @@ pub fn nif_encode_mouse(res: TerminalResource, action: u8, button: u8, mods: u16
         .screen_height = 600,
         .cell_width = 10,
         .cell_height = 20,
+        .padding_top = 0,
+        .padding_bottom = 0,
+        .padding_right = 0,
+        .padding_left = 0,
     };
     if (g.ghostty_mouse_encoder_set(encoder, g.GHOSTTY_MOUSE_ENCODER_OPT_SIZE, @ptrCast(&size)) != g.GHOSTTY_SUCCESS)
         return error.encoder_creation_failed;

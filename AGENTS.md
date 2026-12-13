@@ -2,9 +2,11 @@
 
 ## Build
 
+Use Zig 0.17.0 for libghostty-vt and the NIFs.
+
 ```sh
-GHOSTTY_ZIG=zig-0.17 mix ghostty.setup
-GHOSTTY_BUILD=1 mix compile    # build NIFs with Zig 0.15.2
+mix ghostty.setup
+GHOSTTY_BUILD=1 mix compile
 GHOSTTY_BUILD=1 mix test
 ```
 

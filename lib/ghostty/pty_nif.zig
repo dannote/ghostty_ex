@@ -3,20 +3,7 @@ const root = @import("root");
 const std = @import("std");
 const builtin = @import("builtin");
 
-const c = @cImport({
-    if (builtin.os.tag == .macos)
-        @cInclude("util.h")
-    else
-        @cInclude("pty.h");
-    @cInclude("unistd.h");
-    @cInclude("fcntl.h");
-    @cInclude("sys/ioctl.h");
-    @cInclude("signal.h");
-    @cInclude("sys/wait.h");
-    @cInclude("poll.h");
-    @cInclude("stdlib.h");
-    @cInclude("errno.h");
-});
+const c = @import("c");
 
 const PtyData = struct {
     master_fd: c_int,
@@ -78,18 +65,10 @@ fn wait_for_fd(fd: c_int, events: c_short, timeout_ms: c_int) c_short {
     }
 }
 
-fn send_data(owner: beam.pid, data: []const u8) void {
-    const env = beam.alloc_env();
-    beam.send(owner, .{ .pty_data, beam.make(data, .{ .env = env }) }, .{ .env = env }) catch {};
-    beam.free_env(env);
-}
-
 fn send_exit_status(status: c_int, closed: *std.atomic.Value(bool), owner: beam.pid) void {
     if (!closed.load(.acquire)) {
         const exit_status: i32 = if (c.WIFEXITED(status)) c.WEXITSTATUS(status) else 0;
-        const env = beam.alloc_env();
-        beam.send(owner, .{ .pty_exit, exit_status }, .{ .env = env }) catch {};
-        beam.free_env(env);
+        beam.send(owner, .{ .pty_exit, exit_status }, .{}) catch {};
     }
 }
 
@@ -107,7 +86,7 @@ fn send_exit_and_wait(child_pid: c.pid_t, closed: *std.atomic.Value(bool), owner
             send_exit_status(0, closed, owner);
             return;
         }
-        std.Thread.sleep(1 * std.time.ns_per_ms);
+        _ = c.poll(null, 0, 1);
     }
 
     send_exit_status(0, closed, owner);
@@ -130,9 +109,11 @@ fn send_exit_if_child_exited(child_pid: c.pid_t, closed: *std.atomic.Value(bool)
 fn reader_loop(master_fd: c_int, child_pid: c.pid_t, owner: beam.pid, closed: *std.atomic.Value(bool)) void {
     var buf: [4096]u8 = undefined;
 
-    const ready_env = beam.alloc_env();
-    beam.send(owner, .{ .pty_ready }, .{ .env = ready_env }) catch {};
-    beam.free_env(ready_env);
+    beam.independent_context(.{});
+    const env = beam.context.env;
+    defer beam.free_env(env);
+    beam.send(owner, .{.pty_ready}, .{}) catch {};
+    beam.clear_env(env, .{});
 
     while (!closed.load(.acquire)) {
         const revents = wait_for_fd(master_fd, c.POLLIN | c.POLLHUP | c.POLLERR, 100);
@@ -146,7 +127,8 @@ fn reader_loop(master_fd: c_int, child_pid: c.pid_t, owner: beam.pid, closed: *s
                 const n = c.read(master_fd, &buf, buf.len);
 
                 if (n > 0) {
-                    send_data(owner, buf[0..@intCast(n)]);
+                    beam.send(owner, .{ .pty_data, buf[0..@intCast(n)] }, .{}) catch {};
+                    beam.clear_env(env, .{});
                     continue;
                 }
 
@@ -175,7 +157,6 @@ fn reader_loop(master_fd: c_int, child_pid: c.pid_t, owner: beam.pid, closed: *s
 }
 
 pub fn nif_pty_open(cmd: []const u8, args: []const []const u8, cols: u16, rows: u16, owner: beam.pid) !PtyResource {
-
     var ws: c.struct_winsize = .{
         .ws_col = cols,
         .ws_row = rows,
@@ -187,18 +168,14 @@ pub fn nif_pty_open(cmd: []const u8, args: []const []const u8, cols: u16, rows: 
     defer arena.deinit();
     const allocator = arena.allocator();
 
-    const cmd_z = try allocator.dupeZ(u8, cmd);
-    const argv = try allocator.alloc(?[*:0]u8, args.len + 2);
-    argv[0] = @ptrCast(cmd_z.ptr);
+    const cmd_z = try allocator.dupeSentinel(u8, cmd, 0);
+    const argv = try allocator.allocSentinel(?[*:0]u8, args.len + 1, null);
+    argv[0] = cmd_z.ptr;
 
-    for (args, 0..) |arg, i| {
-        const arg_z = try allocator.dupeZ(u8, arg);
-        argv[i + 1] = @ptrCast(arg_z.ptr);
+    for (args, argv[1..]) |arg, *entry| {
+        entry.* = (try allocator.dupeSentinel(u8, arg, 0)).ptr;
     }
 
-    argv[args.len + 1] = null;
-
-    // SAFETY: initialized by forkpty below
     var master_fd: c_int = undefined;
     const pid = c.forkpty(&master_fd, null, null, &ws);
     if (pid < 0) return error.forkpty_failed;
