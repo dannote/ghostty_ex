@@ -12,7 +12,10 @@ defmodule Ghostty.Terminal.Nif do
     otp_app: :ghostty,
     base_url: "https://github.com/dannote/ghostty_ex/releases/download/v#{@version}",
     version: @version,
-    force_build: System.get_env("GHOSTTY_BUILD") in ["1", "true"],
+    # zigler_precompiled reads its :force_build config only when this option is absent.
+    force_build:
+      System.get_env("GHOSTTY_BUILD") in ["1", "true"] or
+        Application.compile_env(:zigler_precompiled, [:force_build, :ghostty], false),
     targets: ~w(x86_64-linux-gnu aarch64-linux-gnu aarch64-macos-none),
     zig_code_path: "ghostty_nif.zig",
     c: [
