@@ -11,6 +11,7 @@
 
 - Build against libghostty-vt 1.1.0 (`vt-1.1.0`). Use Zig 0.17.0 to build the library and the NIFs.
 - Document `:max_scrollback` as a byte limit.
+- Linux source builds (`GHOSTTY_BUILD=1`) load `libghostty-vt` from next to the terminal NIF, without `LD_LIBRARY_PATH`.
 
 ### Fixed
 

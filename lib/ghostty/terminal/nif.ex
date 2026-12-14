@@ -18,7 +18,8 @@ defmodule Ghostty.Terminal.Nif do
     c: [
       include_dirs: [{:priv, "include"}],
       headers: [ghostty_vt: {:priv, "include/ghostty/vt.h"}, c: "tty_nif.h"],
-      link_lib: [{:priv, @ghostty_vt_lib}]
+      link_lib: [{:priv, @ghostty_vt_lib}],
+      rpaths: [{:special, "$ORIGIN"}]
     ],
     resources: [:TerminalResource, :TtyResource],
     nifs: [

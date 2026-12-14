@@ -51,7 +51,6 @@ jobs:
             done
           done
 
-          echo "LD_LIBRARY_PATH=$PWD/_build/dev/lib/ghostty/priv/lib:$PWD/_build/test/lib/ghostty/priv/lib" >> "$GITHUB_ENV"
           echo "DYLD_LIBRARY_PATH=$PWD/_build/dev/lib/ghostty/priv/lib:$PWD/_build/test/lib/ghostty/priv/lib" >> "$GITHUB_ENV"
 
       - run: mix deps.get
@@ -111,7 +110,6 @@ jobs:
           mkdir -p priv/lib priv/include
           cp /tmp/ghostty-src/zig-out/lib/libghostty-vt.* priv/lib/
           cp -R /tmp/ghostty-src/zig-out/include/ghostty priv/include/
-          echo "LD_LIBRARY_PATH=$PWD/priv/lib" >> "$GITHUB_ENV"
 
       - name: Install example assets deps
         working-directory: examples/live_terminal/assets
