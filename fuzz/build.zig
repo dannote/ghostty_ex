@@ -3,21 +3,25 @@ const std = @import("std");
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
+    const lib_dir = b.path("../priv/lib");
+
+    const ghostty_vt = b.addTranslateC(.{
+        .root_source_file = b.path("../priv/include/ghostty/vt.h"),
+        .target = target,
+        .optimize = optimize,
+    });
+    ghostty_vt.addIncludePath(b.path("../priv/include"));
 
     const mod = b.createModule(.{
         .root_source_file = b.path("fuzz_vt.zig"),
         .target = target,
         .optimize = optimize,
-        .link_libc = true,
     });
 
-    mod.addIncludePath(b.path("../priv/include"));
-    mod.addLibraryPath(b.path("../priv/lib"));
+    mod.addImport("ghostty_vt", ghostty_vt.createModule());
+    mod.addLibraryPath(lib_dir);
+    mod.addRPath(lib_dir);
     mod.linkSystemLibrary("ghostty-vt", .{});
-
-    if (target.result.os.tag == .macos) {
-        mod.addRPath(.{ .cwd_relative = b.pathFromRoot("../priv/lib") });
-    }
 
     const fuzz = b.addTest(.{ .root_module = mod });
     const run = b.addRunArtifact(fuzz);

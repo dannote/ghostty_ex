@@ -180,6 +180,21 @@ Ghostty.PTY.resize(pty, 120, 40)
 Ghostty.Terminal.resize(term, 120, 40)
 ```
 
+Use `:cwd` to set the child's working directory and `:env` to set or remove
+variables. A `nil` value removes a variable. Call `Ghostty.PTY.os_pid/1` for
+the child's OS process ID.
+
+```elixir
+{:ok, pty} =
+  Ghostty.PTY.start_link(
+    cmd: "claude",
+    cwd: "/path/to/project",
+    env: [{"TERM", "xterm-256color"}, {"TERM_PROGRAM", nil}]
+  )
+
+Ghostty.PTY.os_pid(pty)
+```
+
 ## LiveView
 
 Install the LiveView hook into a Phoenix app with:
@@ -319,21 +334,19 @@ See the [`examples/`](https://github.com/dannote/ghostty_ex/tree/master/examples
 
 ## Development
 
-[Zig 0.15+](https://ziglang.org) is only required for source builds.
+Put [Zig](https://ziglang.org) 0.17.0 on `PATH` to build libghostty-vt
+and the NIFs.
 
 ```bash
 git clone https://github.com/dannote/ghostty_ex
 cd ghostty_ex
 mix deps.get
-mix ghostty.setup            # clones Ghostty, builds libghostty-vt
+mix ghostty.setup
 GHOSTTY_BUILD=1 mix test
 ```
 
-To use an existing Ghostty checkout:
-
-```bash
-GHOSTTY_SOURCE_DIR=~/code/ghostty mix ghostty.setup
-```
+To use an existing Ghostty checkout at the revision in `.ghostty-ref`,
+set `GHOSTTY_SOURCE_DIR` to its path when running setup.
 
 ### Troubleshooting
 

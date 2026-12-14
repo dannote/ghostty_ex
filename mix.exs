@@ -35,6 +35,7 @@ defmodule Ghostty.MixProject do
   defp aliases do
     [
       compile: [&compile_with_ghostty_priv/1],
+      "ghostty.setup": [&ghostty_setup/1],
       lint: [
         "format --check-formatted",
         "credo --strict",
@@ -51,6 +52,13 @@ defmodule Ghostty.MixProject do
         "test"
       ]
     ]
+  end
+
+  # Load the task directly: Mix would otherwise compile the NIFs before
+  # setup has built libghostty-vt.
+  defp ghostty_setup(args) do
+    Code.require_file("lib/mix/tasks/ghostty.setup.ex", __DIR__)
+    Mix.Task.run("ghostty.setup", args)
   end
 
   defp compile_with_ghostty_priv(args) do
@@ -74,17 +82,22 @@ defmodule Ghostty.MixProject do
 
         File.mkdir_p!(dest_lib)
 
-        src_lib
-        |> File.ls!()
-        |> Enum.filter(&String.contains?(&1, "ghostty-vt"))
-        |> Enum.each(fn file ->
-          File.cp!(Path.join(src_lib, file), Path.join(dest_lib, file))
-        end)
+        # A compile without GHOSTTY_BUILD makes dest_priv a symlink to priv/.
+        # The files are then already in place, and copying a file onto itself
+        # truncates it.
+        if File.lstat!(dest_priv).type != :symlink do
+          src_lib
+          |> File.ls!()
+          |> Enum.filter(&String.contains?(&1, "ghostty-vt"))
+          |> Enum.each(fn file ->
+            File.cp!(Path.join(src_lib, file), Path.join(dest_lib, file))
+          end)
 
-        if File.dir?(src_include) and File.lstat!(dest_priv).type != :symlink do
-          File.rm_rf!(dest_include)
-          File.mkdir_p!(Path.dirname(dest_include))
-          File.cp_r!(src_include, dest_include)
+          if File.dir?(src_include) do
+            File.rm_rf!(dest_include)
+            File.mkdir_p!(Path.dirname(dest_include))
+            File.cp_r!(src_include, dest_include)
+          end
         end
 
         fix_dylib_install_name(dest_lib)
@@ -120,14 +133,14 @@ defmodule Ghostty.MixProject do
   defp deps do
     [
       {:zigler_precompiled, "~> 0.1.3"},
-      {:zigler, "~> 0.15.2", runtime: false, optional: true},
+      {:zigler, "~> 0.17.0", runtime: false, optional: true},
       {:phoenix_live_view, "~> 1.0", optional: true},
       {:dialyxir, "~> 1.4", only: [:dev, :test], runtime: false},
       {:credo, "~> 1.7", only: [:dev, :test], runtime: false},
       {:ex_dna, "~> 1.1", only: [:dev, :test], runtime: false},
       {:ex_slop, "~> 0.2", only: [:dev, :test], runtime: false},
       {:oxc, "~> 0.5"},
-      {:ex_doc, "~> 0.35", only: :dev, runtime: false}
+      {:ex_doc, "~> 0.35", runtime: false, optional: true}
     ]
   end
 
@@ -138,6 +151,7 @@ defmodule Ghostty.MixProject do
       files: ~w[
         lib/ghostty/terminal/nif.ex
         lib/ghostty/terminal/ghostty_nif.zig
+        lib/ghostty/terminal/tty_nif.h
         lib/ghostty/terminal/cell.ex
         lib/ghostty/terminal.ex
         lib/ghostty/tty.ex
@@ -149,6 +163,7 @@ defmodule Ghostty.MixProject do
         lib/ghostty/test.ex
         lib/ghostty/pty_nif.ex
         lib/ghostty/pty_nif.zig
+        lib/ghostty/pty_nif.h
         lib/ghostty/live_terminal.ex
         lib/ghostty/live_terminal/component.ex
         lib/ghostty/mods.ex

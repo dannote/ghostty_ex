@@ -13,14 +13,13 @@ jobs:
       matrix:
         include:
           - { os: ubuntu-latest, otp: '27', elixir: '1.18' }
-          # Zig 0.15 cannot link against the macOS 26 SDK shipped by macos-latest.
           - { os: macos-15, otp: '27', elixir: '1.18' }
     steps:
       - uses: actions/checkout@v4
 
       - uses: goto-bus-stop/setup-zig@v2
         with:
-          version: 0.15.2
+          version: 0.17.0
 
       - uses: erlef/setup-beam@v1
         with:
@@ -52,7 +51,6 @@ jobs:
             done
           done
 
-          echo "LD_LIBRARY_PATH=$PWD/_build/dev/lib/ghostty/priv/lib:$PWD/_build/test/lib/ghostty/priv/lib" >> "$GITHUB_ENV"
           echo "DYLD_LIBRARY_PATH=$PWD/_build/dev/lib/ghostty/priv/lib:$PWD/_build/test/lib/ghostty/priv/lib" >> "$GITHUB_ENV"
 
       - run: mix deps.get
@@ -79,12 +77,14 @@ jobs:
   example-live-terminal:
     needs: [test, ts]
     runs-on: ubuntu-latest
+    env:
+      GHOSTTY_BUILD: "1"
     steps:
       - uses: actions/checkout@v4
 
       - uses: goto-bus-stop/setup-zig@v2
         with:
-          version: 0.15.2
+          version: 0.17.0
 
       - uses: erlef/setup-beam@v1
         with:
@@ -104,13 +104,12 @@ jobs:
           git checkout "$GHOSTTY_REF"
           zig build -Demit-lib-vt -Doptimize=ReleaseFast
 
-      - name: Install libghostty-vt for example
+      # Mix links the example's build of ghostty to this checkout's priv/.
+      - name: Install libghostty-vt
         run: |
-          mkdir -p examples/live_terminal/_build/test/lib/ghostty/priv/lib
-          mkdir -p examples/live_terminal/_build/test/lib/ghostty/priv/include
-          cp /tmp/ghostty-src/zig-out/lib/libghostty-vt.* examples/live_terminal/_build/test/lib/ghostty/priv/lib/ 2>/dev/null || true
-          cp -R /tmp/ghostty-src/zig-out/include/ghostty examples/live_terminal/_build/test/lib/ghostty/priv/include/
-          echo "LD_LIBRARY_PATH=$PWD/examples/live_terminal/_build/test/lib/ghostty/priv/lib" >> "$GITHUB_ENV"
+          mkdir -p priv/lib priv/include
+          cp /tmp/ghostty-src/zig-out/lib/libghostty-vt.* priv/lib/
+          cp -R /tmp/ghostty-src/zig-out/include/ghostty priv/include/
 
       - name: Install example assets deps
         working-directory: examples/live_terminal/assets

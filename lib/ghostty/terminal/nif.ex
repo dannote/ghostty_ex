@@ -12,12 +12,17 @@ defmodule Ghostty.Terminal.Nif do
     otp_app: :ghostty,
     base_url: "https://github.com/dannote/ghostty_ex/releases/download/v#{@version}",
     version: @version,
-    force_build: System.get_env("GHOSTTY_BUILD") in ["1", "true"],
+    # zigler_precompiled reads its :force_build config only when this option is absent.
+    force_build:
+      System.get_env("GHOSTTY_BUILD") in ["1", "true"] or
+        Application.compile_env(:zigler_precompiled, [:force_build, :ghostty], false),
     targets: ~w(x86_64-linux-gnu aarch64-linux-gnu aarch64-macos-none),
     zig_code_path: "ghostty_nif.zig",
     c: [
       include_dirs: [{:priv, "include"}],
-      link_lib: [{:priv, @ghostty_vt_lib}]
+      headers: [ghostty_vt: {:priv, "include/ghostty/vt.h"}, c: "tty_nif.h"],
+      link_lib: [{:priv, @ghostty_vt_lib}],
+      rpaths: [{:special, "$ORIGIN"}]
     ],
     resources: [:TerminalResource, :TtyResource],
     nifs: [
@@ -31,7 +36,7 @@ defmodule Ghostty.Terminal.Nif do
       nif_snapshot: [arity: 2, concurrency: :dirty_cpu],
       nif_scroll: 2,
       nif_get_cursor: 1,
-      nif_set_effect_pid: 2,
+      nif_set_effect_pid: 3,
       nif_encode_key: 6,
       nif_encode_mouse: 6,
       nif_encode_focus: 1,

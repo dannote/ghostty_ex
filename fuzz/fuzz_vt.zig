@@ -1,15 +1,15 @@
 const std = @import("std");
-const g = @cImport(@cInclude("ghostty/vt.h"));
+const g = @import("ghostty_vt");
 
-fn fuzz_one(_: void, input: []const u8) anyerror!void {
+fn fuzz_one(_: void, smith: *std.testing.Smith) anyerror!void {
+    var buf: [4096]u8 = undefined;
+    const input = buf[0..smith.slice(&buf)];
     var terminal: g.GhosttyTerminal = undefined;
-    const result = g.ghostty_terminal_new(null, &terminal, .{
-        .cols = 80,
-        .rows = 24,
-        .max_scrollback = 100,
-    });
-    if (result != g.GHOSTTY_SUCCESS) return;
+    try std.testing.expect(g.ghostty_terminal_new(null, &terminal, 80, 24) == g.GHOSTTY_SUCCESS);
     defer g.ghostty_terminal_free(terminal);
+
+    const max_scrollback: usize = 100;
+    try std.testing.expect(g.ghostty_terminal_set(terminal, g.GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_BYTES, &max_scrollback) == g.GHOSTTY_SUCCESS);
 
     g.ghostty_terminal_vt_write(terminal, input.ptr, input.len);
 

@@ -473,6 +473,38 @@ defmodule Ghostty.TerminalTest do
       assert_receive {:pty_write, _data}, 100
       GenServer.stop(term)
     end
+
+    test "program_status message on an OSC 7501 report" do
+      {:ok, term} = Terminal.start_link(program_status: true)
+
+      Terminal.write(term, "\e]7501;state=working:app=cargo:progress=40\e\\")
+
+      assert_received {:program_status,
+                       %{state: :working, kind: nil, progress: 40, id: "", app: "cargo", title: "", message: ""}}
+
+      Terminal.write(term, "\e]7501;state=blocked:kind=permission:id=deploy/eu:msg=#{Base.encode64("Apply?")}\a")
+
+      assert_received {:program_status,
+                       %{state: :blocked, kind: :permission, progress: nil, id: "deploy/eu", message: "Apply?"}}
+
+      Terminal.write(term, "\e]7501;state=clear\e\\")
+      assert_received {:program_status, %{state: :clear, id: ""}}
+      GenServer.stop(term)
+    end
+
+    test "answers the OSC 7501 support query only with program_status" do
+      {:ok, term} = Terminal.start_link(program_status: true)
+      Terminal.write(term, "\e]7501;?\e\\")
+      assert_received {:pty_write, "\e]7501;?:states=" <> reply}
+      assert String.ends_with?(reply, "\e\\")
+      GenServer.stop(term)
+
+      {:ok, term} = Terminal.start_link()
+      Terminal.write(term, "\e]7501;?\e\\\e]7501;state=working\e\\")
+      refute_received {:pty_write, _data}
+      refute_received {:program_status, _report}
+      GenServer.stop(term)
+    end
   end
 
   describe "process lifecycle" do

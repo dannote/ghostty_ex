@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+### Added
+
+- Enable OSC 7501 support queries and receive `{:program_status, report}` messages with `Ghostty.Terminal.start_link(program_status: true)`.
+- Run a `Ghostty.PTY` child in a working directory (`:cwd`) with environment variables set or removed (`:env`), and read its process ID with `Ghostty.PTY.os_pid/1`.
+
+### Changed
+
+- Build against libghostty-vt 1.1.0 (`vt-1.1.0`). Use Zig 0.17.0 to build the library and the NIFs.
+- Document `:max_scrollback` as a byte limit.
+- Linux source builds (`GHOSTTY_BUILD=1`) load `libghostty-vt` from next to the terminal NIF, without `LD_LIBRARY_PATH`.
+
+### Fixed
+
+- Distinguish PTY launch failures from child exits and report the child’s exit code or signal.
+- On OTP 26 and later, a failed `Ghostty.PTY.start_link/1` no longer exits a linked caller that does not trap exits.
+- Prevent `GHOSTTY_BUILD=1` compiles from emptying the `libghostty-vt` files in `priv/lib` after a compile without `GHOSTTY_BUILD` set.
+- Respect `config :zigler_precompiled, :force_build, ghostty: true`, so apps can build the NIFs from source without setting `GHOSTTY_BUILD=1`.
+
 ## 0.5.0 (2026-07-29)
 
 ### Added
