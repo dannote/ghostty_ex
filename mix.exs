@@ -82,17 +82,22 @@ defmodule Ghostty.MixProject do
 
         File.mkdir_p!(dest_lib)
 
-        src_lib
-        |> File.ls!()
-        |> Enum.filter(&String.contains?(&1, "ghostty-vt"))
-        |> Enum.each(fn file ->
-          File.cp!(Path.join(src_lib, file), Path.join(dest_lib, file))
-        end)
+        # A compile without GHOSTTY_BUILD makes dest_priv a symlink to priv/.
+        # The files are then already in place, and copying a file onto itself
+        # truncates it.
+        if File.lstat!(dest_priv).type != :symlink do
+          src_lib
+          |> File.ls!()
+          |> Enum.filter(&String.contains?(&1, "ghostty-vt"))
+          |> Enum.each(fn file ->
+            File.cp!(Path.join(src_lib, file), Path.join(dest_lib, file))
+          end)
 
-        if File.dir?(src_include) and File.lstat!(dest_priv).type != :symlink do
-          File.rm_rf!(dest_include)
-          File.mkdir_p!(Path.dirname(dest_include))
-          File.cp_r!(src_include, dest_include)
+          if File.dir?(src_include) do
+            File.rm_rf!(dest_include)
+            File.mkdir_p!(Path.dirname(dest_include))
+            File.cp_r!(src_include, dest_include)
+          end
         end
 
         fix_dylib_install_name(dest_lib)

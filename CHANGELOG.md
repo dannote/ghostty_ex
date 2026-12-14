@@ -17,6 +17,7 @@
 
 - Distinguish PTY launch failures from child exits and report the child’s exit code or signal.
 - On OTP 26 and later, a failed `Ghostty.PTY.start_link/1` no longer exits a linked caller that does not trap exits.
+- Prevent `GHOSTTY_BUILD=1` compiles from emptying the `libghostty-vt` files in `priv/lib` after a compile without `GHOSTTY_BUILD` set.
 
 ## 0.5.0 (2026-07-29)
 
